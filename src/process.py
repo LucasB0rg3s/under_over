@@ -2,7 +2,7 @@ import pandas as pd
 import streamlit as st
 from datetime import datetime
 
-from src.nba_api import fetch_game_pbp
+from src.nba_api import fetch_game_pbp, fetch_game_boxscore
 
 # ==============================================================================
 # 3. PROCESSAMENTO AVANÇADO
@@ -43,6 +43,7 @@ def calculate_advanced_stats(pbp_json, is_home_team_target):
             'Pace': round(pace, 1),
             'ORtg': round(off_rtg, 1),
             'DRtg': round(def_rtg, 1),
+            'OT': 'OT' if max_period > 4 else '',
             'IsHome': is_home_team_target
         }
     except Exception: return None
@@ -78,7 +79,9 @@ def get_last_n_games_formatted(all_schedule, team_id, reference_date, n=15):
     for i, game in enumerate(games_found):
         my_bar.progress((i + 1) / len(games_found), text=f"Processando jogo {i+1}...")
         pbp = fetch_game_pbp(game['gameId'])
+        box = fetch_game_boxscore(game['gameId'])
         stats = calculate_advanced_stats(pbp, game['is_home'])
+        starters = extract_starters_from_box(box, game['is_home'])
         
         if stats:
             matchup_str = f"vs {game['opp_code']}" if game['is_home'] else f"@ {game['opp_code']}"
@@ -86,12 +89,13 @@ def get_last_n_games_formatted(all_schedule, team_id, reference_date, n=15):
                 'Date': game['date'].strftime('%Y-%m-%d'),
                 'Matchup': matchup_str,
                 'Rslt': stats['Result'],
-                'Tm': stats['TmPts'],
-                'Opp': stats['OppPts'],
+                'Score': f"{stats['TmPts']}-{stats['OppPts']}",
+                'OT': stats['OT'],
                 'Tot': stats['Total'],
                 'Pace': stats['Pace'],
                 'ORtg': stats['ORtg'],
                 'DRtg': stats['DRtg'],
+                'Starters': starters,
                 'IsHome': stats['IsHome'],
                 '_pace_raw': stats['Pace'],
                 '_ortg_raw': stats['ORtg'],
@@ -114,3 +118,19 @@ def detect_b2b_travel(stats_df, current_date, current_is_home):
             else: has_travel = False # Casa -> Casa = sem viagem
         return is_b2b, has_travel
     except: return False, False
+
+def extract_starters_from_box(box_json, is_home_team):
+    """Extrai os 5 titulares do JSON do Boxscore."""
+    try:
+        if not box_json: return "N/A"
+        game = box_json['game']
+        players = game['homeTeam']['players'] if is_home_team else game['awayTeam']['players']
+        starters = []
+        for p in players:
+            if p.get('starter') == '1':
+                # Formatar nome: L. James
+                name_parts = p.get('nameI', p.get('name', 'Unk')).split(' ')
+                short_name = f"{name_parts[0][0]}. {name_parts[-1]}" if len(name_parts) > 1 else name_parts[0]
+                starters.append(short_name)
+        return ", ".join(starters)
+    except: return "Dados indisponíveis"
